@@ -1,0 +1,60 @@
+name: Sync 142419 recorder crash fix and release
+
+on:
+  push:
+    paths:
+      - ".github/workflows/sync-142419.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - name: Download and apply fix bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          BASE="https://zalith-reborn-fixed-apk-3c6cjr-preview.freebuff.site"
+          mkdir -p /tmp/in
+          curl -fsSL --retry 5 --retry-delay 5 -o /tmp/in/fix-bundle.zip "$BASE/fix-bundle-142419.zip"
+          echo "dafd1a64d795ddab7f3e1230ec2afa9e4c0221f82f1322c3be097747d8ecdac3  /tmp/in/fix-bundle.zip" | sha256sum -c -
+          rm -rf /tmp/in/x && mkdir -p /tmp/in/x
+          unzip -q /tmp/in/fix-bundle.zip -d /tmp/in/x
+          (cd /tmp/in/x && sha256sum -c SHA256SUMS >/dev/null)
+          cp -a /tmp/in/x/files/. .
+      - name: Commit and push
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "no changes to commit"
+          else
+            git commit -m "fix: recorder start crash with new slider values (encoder capability check, safe fallback) [skip ci]"
+            git push origin HEAD:main
+          fi
+      - name: Publish GitHub release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          BASE="https://zalith-reborn-fixed-apk-3c6cjr-preview.freebuff.site"
+          TAG="v1.4.3.03-142419"
+          curl -fsSL --retry 5 --retry-delay 5 -o /tmp/in/APK "$BASE/ZalithReborn-Debug-142419-arm64.apk"
+          echo "7779dce1e4728be172f75b0f6d0cc83b55f1bbe04ff8ebb8f8effe70e62e0c48  /tmp/in/APK" | sha256sum -c -
+          mv /tmp/in/APK ZalithReborn-Debug-142419-arm64.apk
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" ZalithReborn-Debug-142419-arm64.apk /tmp/in/fix-bundle.zip --clobber
+          else
+            gh release create "$TAG" ZalithReborn-Debug-142419-arm64.apk /tmp/in/fix-bundle.zip --target "$(git rev-parse HEAD)" --title "Zalith Reborn 1.4.3.03 test build 142419" --notes "Test build 142419 (debug, arm64-v8a). Fixed: starting a recording could crash with the new slider values. The recorder now clamps size, frame rate and bitrate to what the device encoder supports, falls back to AVC/480p/30 if needed, and catches start/stop errors so the app does not crash. Sliders remain 144p-1080p and 15-120 fps. Includes all earlier fixes. Installs over the same debug package and keeps your data. fix-bundle.zip has all changed source files."
+          fi
