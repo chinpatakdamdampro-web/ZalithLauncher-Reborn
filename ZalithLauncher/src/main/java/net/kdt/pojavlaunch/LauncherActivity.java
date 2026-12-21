@@ -707,33 +707,12 @@ public class LauncherActivity extends BaseActivity {
     }
 
     private boolean checkModernRendererRequirement(Version version) {
-        boolean is117OrNewer = isVersionAtLeast17(version);
-
+        // No renderer restriction: allow launching with any renderer the user selected,
+        // built-in or from an installed renderer plugin.
         Logger.appendToLog(
-                "Modern renderer gate [LauncherActivity]: versionRenderer="
-                        + version.getRenderer()
-                        + " settingsRenderer=" + AllSettings.getRenderer().getValue()
-                        + " effectiveRenderer=" + getEffectiveRendererValue(version)
-                        + " is117OrNewer=" + is117OrNewer
+                "Modern renderer gate [LauncherActivity]: bypassed, any selected renderer is allowed"
         );
-
-        if (!is117OrNewer) {
-            return true;
-        }
-
-        if (isAllowedRendererSelectedFor117Plus(version)) {
-            Logger.appendToLog(
-                    "Modern renderer gate [LauncherActivity]: allowed 1.17+ renderer selected"
-            );
-            return true;
-        }
-
-        if (hasAllowedRendererAvailableFor117Plus()) {
-            showModernRendererSelectionDialog();
-        } else {
-            showModernRendererInstallDialog();
-        }
-        return false;
+        return true;
     }
     private boolean isVersionAtLeast17(Version version) {
         for (String candidate : buildVersionCandidates(version)) {

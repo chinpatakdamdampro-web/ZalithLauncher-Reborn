@@ -90,7 +90,10 @@ public final class GameRecorder {
     private volatile int gameHeight = 16;
 
     private RenderThread mRenderThread;
+    /** Recording whose teardown is still running on its own thread (see stopRecording). */
+    private Thread mStoppingThread;
     private volatile boolean mRecording = false;
+    private volatile Runnable mStateListener;
 
     private GameRecorder() {
     }
@@ -102,6 +105,24 @@ public final class GameRecorder {
     /** True once the game window exists (a display target is set). */
     public boolean isActive() {
         return displaySurface != null;
+    }
+
+    /**
+     * Listener posted on the main thread whenever recording state or availability
+     * changes, so the menu button never shows stale text.
+     */
+    public void setStateListener(Runnable listener) {
+        mStateListener = listener;
+        if (listener != null) {
+            new Handler(Looper.getMainLooper()).post(listener);
+        }
+    }
+
+    private void notifyStateChanged() {
+        final Runnable listener = mStateListener;
+        if (listener != null) {
+            new Handler(Looper.getMainLooper()).post(listener);
+        }
     }
 
     /**
@@ -119,6 +140,7 @@ public final class GameRecorder {
         this.displaySurface = displaySurface;
         this.gameWidth = Math.max(16, gameWidth);
         this.gameHeight = Math.max(16, gameHeight);
+        notifyStateChanged();
     }
 
     public synchronized void updateGameSize(int width, int height) {
@@ -137,36 +159,66 @@ public final class GameRecorder {
         }
     }
 
-    public synchronized void startRecording(Context context) {
-        if (mRecording || displaySurface == null) {
-            return;
+    public void startRecording(Context context) {
+        RenderThread previous;
+        synchronized (this) {
+            if (mRecording || displaySurface == null) {
+                return;
+            }
+            previous = (RenderThread) mStoppingThread;
+            mStoppingThread = null;
         }
-        RecorderLog.logHeader(appContext, "start recording requested");
-        RecorderLog.log(appContext, "displaySurface set, game size " + gameWidth + "x" + gameHeight);
-        RenderThread thread = new RenderThread(appContext, displaySurface,
-                gameWidth, gameHeight, new RecorderPrefs(context));
-        thread.start();
-        if (!thread.awaitInit()) {
-            // Hand-off failed (device wouldn't release/claim the display surface).
-            // The thread has already reverted native to the display and torn down.
-            Log.w(TAG, "Recorder failed to start; staying in normal (non-recording) mode");
-            RecorderLog.log(appContext, "RESULT: recording did NOT start (init/hand-off failed)");
-            thread.quit();
-            mRenderThread = null;
-            mRecording = false;
-            return;
+        // A previous stop tears down on its own thread (the UI thread must not
+        // wait for it). Wait here so two recorder GL threads never overlap.
+        if (previous != null) {
+            previous.joinTeardown(2500);
+            if (previous.isAlive()) {
+                RecorderLog.log(appContext, "RESULT: start refused, previous recording is still stopping");
+                return;
+            }
         }
-        mRenderThread = thread;
-        mRecording = true;
+        synchronized (this) {
+            if (mRecording || displaySurface == null) {
+                return;
+            }
+            RecorderLog.logHeader(appContext, "start recording requested");
+            RecorderLog.log(appContext, "displaySurface set, game size " + gameWidth + "x" + gameHeight);
+            RenderThread thread = new RenderThread(appContext, displaySurface,
+                    gameWidth, gameHeight, new RecorderPrefs(context));
+            thread.start();
+            if (!thread.awaitInit()) {
+                // Hand-off failed (device wouldn't release/claim the display surface).
+                // The thread has already reverted native to the display and torn down.
+                Log.w(TAG, "Recorder failed to start; staying in normal (non-recording) mode");
+                RecorderLog.log(appContext, "RESULT: recording did NOT start (init/hand-off failed)");
+                thread.quit();
+                mRenderThread = null;
+                mRecording = false;
+            } else {
+                mRenderThread = thread;
+                mRecording = true;
+            }
+        }
+        notifyStateChanged();
     }
 
-    public synchronized void stopRecording() {
-        if (!mRecording || mRenderThread == null) {
-            return;
+    public void stopRecording() {
+        RenderThread thread;
+        synchronized (this) {
+            if (!mRecording || mRenderThread == null) {
+                return;
+            }
+            mRecording = false;
+            thread = mRenderThread;
+            mRenderThread = null;
+            mStoppingThread = thread;
         }
-        mRecording = false;
-        mRenderThread.quit();
-        mRenderThread = null;
+        RecorderLog.log(appContext, "stop recording requested");
+        // Quit is async: encoder flush, saving the file and handing the display
+        // back take a moment. Joining here used to block the UI thread (the
+        // launcher froze for the whole teardown).
+        thread.quit();
+        notifyStateChanged();
     }
 
     /** Called when the game is being torn down. */
@@ -176,6 +228,7 @@ public final class GameRecorder {
         }
         displaySurface = null;
         appContext = null;
+        mStateListener = null;
     }
 
     private void toast(final String msg) {
@@ -406,11 +459,16 @@ public final class GameRecorder {
         }
 
         void quit() {
-            if (handler != null) {
-                handler.sendEmptyMessage(MSG_QUIT);
+            Handler h = handler;
+            if (h != null) {
+                h.sendEmptyMessage(MSG_QUIT);
             }
+        }
+
+        /** Wait (bounded) for this recording's teardown to finish. */
+        void joinTeardown(long timeoutMs) {
             try {
-                join(3000);
+                join(timeoutMs);
             } catch (InterruptedException ignored) {
                 Thread.currentThread().interrupt();
             }
@@ -1059,10 +1117,34 @@ public final class GameRecorder {
 
         // -- teardown -------------------------------------------------------
 
+        /** How long to keep draining capture frames after handing the display back. */
+        private static final int HANDOFF_DRAIN_MS = 800;
+
         /** Runs on the GL thread after the looper quits. */
         private void shutdownRecording() {
             // Stop drawing to / flush the encoder first.
             stopEncoder();
+
+            // No more frame callbacks: this thread drains the capture queue itself
+            // below while the native renderer switches back to the display.
+            if (captureTexture != null) {
+                try {
+                    captureTexture.setOnFrameAvailableListener(null);
+                } catch (Exception ignored) {
+                }
+            }
+
+            // Keep our context on the 1x1 pbuffer, not on the display surface.
+            // eglDestroySurface() on the CURRENT surface only marks it for
+            // destruction, so the display window would stay busy and the native
+            // renderer could not put its EGL surface back on it. The pbuffer also
+            // lets us keep calling updateTexImage() below.
+            try {
+                if (eglCore != null && offscreen != null) {
+                    eglCore.makeCurrent(offscreen);
+                }
+            } catch (Exception ignored) {
+            }
 
             // Stop using the display surface BEFORE handing it back to native,
             // otherwise native can't recreate its EGL surface on it.
@@ -1077,6 +1159,13 @@ public final class GameRecorder {
             // Hand the display back to the native renderer.
             safeSetupBridge(displaySurface);
 
+            // The native renderer can be blocked in eglSwapBuffers() on the capture
+            // surface because its buffer queue is full (latching stopped). It only
+            // sees the new display surface on its NEXT frame, so keep consuming
+            // capture frames until it has moved back; otherwise the game and the
+            // launcher stay frozen on the last frame forever.
+            drainCaptureDuringHandback();
+
             // Give native a moment to switch off our capture surface before we
             // release it (it still holds it as its ANativeWindow for a frame or two).
             try {
@@ -1086,6 +1175,32 @@ public final class GameRecorder {
             }
 
             releaseEverything();
+        }
+
+        /**
+         * Keeps latching (and discarding) capture frames for a short grace period
+         * after the display was handed back. Each latched frame frees one buffer
+         * slot and unblocks the native renderer's pending swap; its next swap then
+         * switches back to the display surface and this stream goes quiet.
+         */
+        private void drainCaptureDuringHandback() {
+            if (captureTexture == null) {
+                return;
+            }
+            long deadline = System.nanoTime() + HANDOFF_DRAIN_MS * 1_000_000L;
+            while (System.nanoTime() < deadline) {
+                try {
+                    captureTexture.updateTexImage();
+                } catch (Exception ignored) {
+                    break;
+                }
+                try {
+                    Thread.sleep(8);
+                } catch (InterruptedException ignored) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
         }
 
         private void stopEncoder() {

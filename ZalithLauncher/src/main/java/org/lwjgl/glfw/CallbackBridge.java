@@ -8,6 +8,7 @@ import android.view.Choreographer;
 import androidx.annotation.Keep;
 import androidx.annotation.Nullable;
 
+import com.movtery.zalithlauncher.bridge.CursorShape;
 import net.kdt.pojavlaunch.GrabListener;
 import net.kdt.pojavlaunch.LwjglGlfwKeycode;
 import net.kdt.pojavlaunch.MainActivity;
@@ -26,6 +27,12 @@ public class CallbackBridge {
     public static final Choreographer sChoreographer = Choreographer.getInstance();
     private static boolean isGrabbing = false;
     private static final ArrayList<GrabListener> grabListeners = new ArrayList<>();
+    private static final ArrayList<CursorShapeListener> cursorShapeListeners = new ArrayList<>();
+    private static volatile CursorShape sCursorShape = CursorShape.Arrow;
+
+    public interface CursorShapeListener {
+        void onCursorShapeChanged(CursorShape shape);
+    }
     // Use a weak reference here to avoid possibly statically referencing a Context.
     private static @Nullable WeakReference<DirectGamepadEnableHandler> sDirectGamepadEnableHandler;
     public static final int CLIPBOARD_COPY = 2000;
@@ -225,6 +232,49 @@ public class CallbackBridge {
 
     public static void setDirectGamepadEnableHandler(DirectGamepadEnableHandler h) {
         sDirectGamepadEnableHandler = new WeakReference<>(h);
+    }
+
+    public static CursorShape getCursorShape() {
+        return sCursorShape;
+    }
+
+    public static void addCursorShapeListener(CursorShapeListener listener) {
+        synchronized (cursorShapeListeners) {
+            listener.onCursorShapeChanged(sCursorShape);
+            if (!cursorShapeListeners.contains(listener)) cursorShapeListeners.add(listener);
+        }
+    }
+
+    public static void removeCursorShapeListener(CursorShapeListener listener) {
+        synchronized (cursorShapeListeners) {
+            cursorShapeListeners.remove(listener);
+        }
+    }
+
+    // Called from JRE side (game thread)
+    @SuppressWarnings("unused")
+    @Keep
+    private static void onCursorShapeChanged(final int shape) {
+        final CursorShape mapped;
+        switch (shape) {
+            case 0x36002: mapped = CursorShape.IBeam; break;
+            case 0x36004: mapped = CursorShape.Hand; break;
+            case 0x36003: mapped = CursorShape.CrossHair; break;
+            case 0x36006: mapped = CursorShape.ResizeNS; break;
+            case 0x36005: mapped = CursorShape.ResizeEW; break;
+            case 0x36009: mapped = CursorShape.ResizeAll; break;
+            case 0x3600A: mapped = CursorShape.NotAllowed; break;
+            default: mapped = CursorShape.Arrow; break;
+        }
+        sChoreographer.postFrameCallbackDelayed((time) -> {
+            if (sCursorShape == mapped) return;
+            sCursorShape = mapped;
+            synchronized (cursorShapeListeners) {
+                for (CursorShapeListener listener : new ArrayList<>(cursorShapeListeners)) {
+                    listener.onCursorShapeChanged(mapped);
+                }
+            }
+        }, 16);
     }
 
     public static void addGrabListener(GrabListener listener) {

@@ -3,6 +3,7 @@ package com.movtery.zalithlauncher.recorder;
 import android.media.MediaCodec;
 import android.media.MediaCodecInfo;
 import android.media.MediaFormat;
+import android.os.SystemClock;
 import android.util.Log;
 
 import java.io.IOException;
@@ -20,6 +21,8 @@ public final class AudioEncoder {
 
     private static final String TAG = "RecorderAudioEncoder";
     private static final int TIMEOUT_US = 10_000;
+    /** Upper bound for the final end-of-stream drain; it must never hang teardown. */
+    private static final long EOS_TIMEOUT_MS = 2_500;
 
     private final Mp4Muxer mMuxer;
     private final MediaCodec mEncoder;
@@ -147,6 +150,7 @@ public final class AudioEncoder {
             } catch (IllegalStateException ignored) {
             }
         }
+        final long deadline = SystemClock.uptimeMillis() + EOS_TIMEOUT_MS;
         while (true) {
             int status;
             try {
@@ -156,6 +160,12 @@ public final class AudioEncoder {
             }
             if (status == MediaCodec.INFO_TRY_AGAIN_LATER) {
                 if (!endOfStream) {
+                    return;
+                }
+                // Without a deadline an encoder that never reports EOS (for
+                // example when no input buffer was free to queue it) would make
+                // stop() hang forever and freeze the display hand-back.
+                if (SystemClock.uptimeMillis() > deadline) {
                     return;
                 }
             } else if (status == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {

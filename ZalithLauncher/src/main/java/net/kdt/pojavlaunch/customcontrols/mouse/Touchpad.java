@@ -11,6 +11,7 @@ import android.view.View;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
+import com.movtery.zalithlauncher.bridge.CursorShape;
 import com.movtery.zalithlauncher.setting.AllSettings;
 import com.movtery.zalithlauncher.setting.AllStaticSettings;
 import com.movtery.zalithlauncher.utils.ZHTools;
@@ -24,11 +25,12 @@ import org.lwjgl.glfw.CallbackBridge;
 /**
  * Class dealing with the virtual mouse
  */
-public class Touchpad extends View implements GrabListener, AbstractTouchpad {
+public class Touchpad extends View implements GrabListener, CallbackBridge.CursorShapeListener, AbstractTouchpad {
     /* Whether the Touchpad should be displayed */
     private boolean mDisplayState;
     /* Mouse pointer icon used by the touchpad */
     private Drawable mMousePointerDrawable;
+    private CursorShape mCursorShape = CursorShape.Arrow;
     private float mMouseX, mMouseY;
 
     public Touchpad(@NonNull Context context) {
@@ -81,7 +83,11 @@ public class Touchpad extends View implements GrabListener, AbstractTouchpad {
 
     @Override
     protected void onDraw(Canvas canvas) {
-        canvas.translate(mMouseX, mMouseY);
+        int width = mMousePointerDrawable.getBounds().width();
+        int height = mMousePointerDrawable.getBounds().height();
+        float offsetX = width * (mCursorShape.hotspotXPercent / 100f);
+        float offsetY = height * (mCursorShape.hotspotYPercent / 100f);
+        canvas.translate(mMouseX - offsetX, mMouseY - offsetY);
         mMousePointerDrawable.draw(canvas);
     }
 
@@ -109,8 +115,30 @@ public class Touchpad extends View implements GrabListener, AbstractTouchpad {
     }
 
     public void updateMouseDrawable() {
-        mMousePointerDrawable = ZHTools.customMouse(getContext());
+        mMousePointerDrawable = ZHTools.cursorDrawable(getContext(), mCursorShape);
         updateMouseScale();
+        invalidate();
+    }
+
+    @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        CallbackBridge.addCursorShapeListener(this);
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        CallbackBridge.removeCursorShapeListener(this);
+        super.onDetachedFromWindow();
+    }
+
+    @Override
+    public void onCursorShapeChanged(CursorShape shape) {
+        post(() -> {
+            if (mCursorShape == shape) return;
+            mCursorShape = shape;
+            updateMouseDrawable();
+        });
     }
 
     @Override

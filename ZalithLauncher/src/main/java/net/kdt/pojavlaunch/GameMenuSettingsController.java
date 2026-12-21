@@ -135,6 +135,9 @@ public class GameMenuSettingsController implements
         binding.recorderVoiceVolumeValue.setText(voiceVol + "%");
         binding.recorderVoiceVolume.setOnSeekBarChangeListener(this);
 
+        // The game surface becomes ready AFTER this menu is created, so the button
+        // must refresh itself whenever availability / recording state changes.
+        GameRecorder.getInstance().setStateListener(this::updateRecorderToggleText);
         updateRecorderToggleText();
     }
 
@@ -538,6 +541,8 @@ public class GameMenuSettingsController implements
 
     @Override
     public void onDrawerOpened(@NonNull View drawerView) {
+        // Refresh on every open in case a state change was missed.
+        updateRecorderToggleText();
     }
 
     @Override

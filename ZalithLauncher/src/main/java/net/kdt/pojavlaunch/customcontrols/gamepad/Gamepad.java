@@ -1,5 +1,7 @@
 package net.kdt.pojavlaunch.customcontrols.gamepad;
 
+import android.graphics.drawable.Drawable;
+
 import static android.view.MotionEvent.AXIS_HAT_X;
 import static android.view.MotionEvent.AXIS_HAT_Y;
 import static android.view.MotionEvent.AXIS_LTRIGGER;
@@ -37,6 +39,7 @@ import androidx.core.math.MathUtils;
 import com.movtery.zalithlauncher.event.single.MCOptionChangeEvent;
 import com.movtery.zalithlauncher.feature.MCOptions;
 import com.movtery.zalithlauncher.setting.AllSettings;
+import com.movtery.zalithlauncher.bridge.CursorShape;
 import com.movtery.zalithlauncher.setting.AllStaticSettings;
 import com.movtery.zalithlauncher.utils.ZHTools;
 
@@ -50,7 +53,7 @@ import org.lwjgl.glfw.CallbackBridge;
 import fr.spse.gamepad_remapper.GamepadHandler;
 import fr.spse.gamepad_remapper.Settings;
 
-public class Gamepad implements GrabListener, GamepadHandler {
+public class Gamepad implements GrabListener, GamepadHandler, CallbackBridge.CursorShapeListener {
     /* Sensitivity, adjusted according to screen size */
     private final double mSensitivityFactor = (1.4 * (1080f/ currentDisplayMetrics.heightPixels));
 
@@ -107,8 +110,9 @@ public class Gamepad implements GrabListener, GamepadHandler {
 
         Context ctx = contextView.getContext();
         mPointerImageView = new ImageView(ctx);
-        mPointerImageView.setImageDrawable(ZHTools.customMouse(ctx));
+        mPointerImageView.setImageDrawable(ZHTools.cursorDrawable(ctx, CallbackBridge.getCursorShape()));
         mPointerImageView.getDrawable().setFilterBitmap(false);
+        CallbackBridge.addCursorShapeListener(this);
 
         int size = (int) ((22 * MCOptions.INSTANCE.getMcScale()) / AllStaticSettings.scaleFactor);
         mPointerImageView.setLayoutParams(new FrameLayout.LayoutParams(size, size));
@@ -320,8 +324,19 @@ public class Gamepad implements GrabListener, GamepadHandler {
 
     /** Place the pointer on the screen, offsetting the image size */
     private void placePointerView(int x, int y){
-        mPointerImageView.setX(x);
-        mPointerImageView.setY(y);
+        int size = mPointerImageView.getLayoutParams().width;
+        CursorShape shape = CallbackBridge.getCursorShape();
+        mPointerImageView.setX(x - size * (shape.hotspotXPercent / 100f));
+        mPointerImageView.setY(y - size * (shape.hotspotYPercent / 100f));
+    }
+
+    @Override
+    public void onCursorShapeChanged(CursorShape shape) {
+        mPointerImageView.post(() -> {
+            mPointerImageView.setImageDrawable(ZHTools.cursorDrawable(mPointerImageView.getContext(), shape));
+            Drawable drawable = mPointerImageView.getDrawable();
+            if (drawable != null) drawable.setFilterBitmap(false);
+        });
     }
 
     /** Update the grabbing state, and change the currentMap, mouse position and sensibility */
@@ -468,6 +483,7 @@ public class Gamepad implements GrabListener, GamepadHandler {
      */
     public void removeSelf() {
         mRemoved = true;
+        CallbackBridge.removeCursorShapeListener(this);
         mMapProvider.detachGrabListener(this);
         ViewGroup viewGroup = (ViewGroup) mPointerImageView.getParent();
         if(viewGroup != null) viewGroup.removeView(mPointerImageView);

@@ -504,6 +504,7 @@ public class GLFW
     private static Map<Integer, String> mGLFWKeyCodes;
     private static GLFWVidMode mGLFWVideoMode;
     private static long mGLFWWindowMonitor;
+    private static long mUserPointer;
 
     private static double mGLFWInitialTime;
 
@@ -863,6 +864,8 @@ public class GLFW
 
     public static void glfwInitHint(int hint, int value) { }
 
+    public static void glfwInitAllocator(@Nullable @NativeType("GLFWallocator const *") GLFWAllocator allocator) { }
+
     public static int glfwGetPlatform() {
         return GLFW_PLATFORM_X11;
     }
@@ -921,6 +924,19 @@ public class GLFW
         ypos.put(0);
         width.put(mGLFWWindowWidth);
         height.put(mGLFWWindowHeight);
+    }
+
+    @Nullable
+    @NativeType("char const *")
+    public static String glfwGetMonitorName(@NativeType("GLFWmonitor *") long monitor) {
+        return String.format(Locale.US, "Android Display (%dx%d)", mGLFWWindowWidth, mGLFWWindowHeight);
+    }
+
+    public static void glfwSetMonitorUserPointer(@NativeType("GLFWmonitor *") long monitor, @NativeType("void *") long pointer) {
+    }
+
+    public static long glfwGetMonitorUserPointer(@NativeType("GLFWmonitor *") long monitor) {
+        return 0L;
     }
 
     @NativeType("GLFWmonitor *")
@@ -984,6 +1000,9 @@ public class GLFW
     }
     public static void glfwSetGammaRamp(@NativeType("GLFWmonitor *") long monitor, @NativeType("const GLFWgammaramp *") GLFWGammaRamp ramp) {
         mGLFWGammaRamp = ramp;
+    }
+
+    public static void glfwSetGamma(@NativeType("GLFWmonitor *") long monitor, float gamma) {
     }
 
     public static void glfwMakeContextCurrent(@NativeType("GLFWwindow *") long window) {
@@ -1112,6 +1131,27 @@ public class GLFW
     }
 
     public static void glfwSetWindowSizeLimits(@NativeType("GLFWwindow *") long window, int minwidth, int minheight, int maxwidth, int maxheight) {
+    }
+
+    public static void glfwSetWindowAspectRatio(@NativeType("GLFWwindow *") long window, int numer, int denom) {
+    }
+
+    public static void glfwIconifyWindow(@NativeType("GLFWwindow *") long window) {
+    }
+
+    public static float glfwGetWindowOpacity(@NativeType("GLFWwindow *") long window) {
+        return 1.0f;
+    }
+
+    public static void glfwSetWindowOpacity(@NativeType("GLFWwindow *") long window, float opacity) {
+    }
+
+    public static long glfwGetWindowUserPointer(@NativeType("GLFWwindow *") long window) {
+        return mUserPointer;
+    }
+
+    public static void glfwSetWindowUserPointer(@NativeType("GLFWwindow *") long window, @NativeType("void *") long pointer) {
+        mUserPointer = pointer;
     }
 
     public static void glfwSetWindowPos(long window, int x, int y) {
@@ -1261,14 +1301,38 @@ public class GLFW
         CallbackBridge.sendGrabbing(mGLFWIsGrabbing, (int) xpos, (int) ypos);
     }*/
 
+    private static final java.util.concurrent.ConcurrentHashMap<Long, Integer> CURSOR_MAP = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.concurrent.ConcurrentHashMap<Integer, Long> CURSOR_SHAPE_MAP = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.concurrent.atomic.AtomicLong CURSOR_NEXT_ID = new java.util.concurrent.atomic.AtomicLong(4L);
+    private static final long CURSOR_DEFAULT_ID = registerStandardCursor(GLFW_ARROW_CURSOR);
+
+    private static long registerStandardCursor(int shape) {
+        Long existing = CURSOR_SHAPE_MAP.get(shape);
+        if (existing != null) return existing;
+        long id = CURSOR_NEXT_ID.getAndIncrement();
+        CURSOR_MAP.put(id, shape);
+        CURSOR_SHAPE_MAP.put(shape, id);
+        return id;
+    }
+
+    private static int getCursorShape(long cursor) {
+        Integer shape = CURSOR_MAP.get(cursor);
+        return shape != null ? shape : GLFW_ARROW_CURSOR;
+    }
+
     public static long glfwCreateCursor(@NativeType("const GLFWimage *") GLFWImage image, int xhot, int yhot) {
-        return 4L;
+        return CURSOR_DEFAULT_ID;
     }
     public static long glfwCreateStandardCursor(int shape) {
-        return 4L;
+        return registerStandardCursor(shape);
     }
-    public static void glfwDestroyCursor(@NativeType("GLFWcursor *") long cursor) {}
-    public static void glfwSetCursor(@NativeType("GLFWwindow *") long window, @NativeType("GLFWcursor *") long cursor) {}
+    public static void glfwDestroyCursor(@NativeType("GLFWcursor *") long cursor) {
+        Integer shape = CURSOR_MAP.remove(cursor);
+        if (shape != null) CURSOR_SHAPE_MAP.remove(shape, cursor);
+    }
+    public static void glfwSetCursor(@NativeType("GLFWwindow *") long window, @NativeType("GLFWcursor *") long cursor) {
+        CallbackBridge.nativeSetCursorShape(getCursorShape(cursor));
+    }
 
     public static boolean glfwRawMouseMotionSupported() {
         // Should be not supported?
@@ -1323,6 +1387,27 @@ public class GLFW
         if(jid == 0) return "aio0";
         else return null;
     }
+    public static void glfwGetPreeditCursorRectangle(@NativeType("GLFWwindow *") long window, @NativeType("int *") @Nullable IntBuffer x, @NativeType("int *") @Nullable IntBuffer y, @NativeType("int *") @Nullable IntBuffer w, @NativeType("int *") @Nullable IntBuffer h) { }
+
+    public static void glfwGetPreeditCursorRectangle(@NativeType("GLFWwindow *") long window, @NativeType("int *") int[] x, @NativeType("int *") int[] y, @NativeType("int *") int[] w, @NativeType("int *") int[] h) { }
+
+    public static void glfwSetPreeditCursorRectangle(@NativeType("GLFWwindow *") long window, int x, int y, int w, int h) { }
+
+    public static void glfwResetPreeditText(@NativeType("GLFWwindow *") long window) { }
+
+    @Nullable
+    public static IntBuffer glfwGetPreeditCandidate(@NativeType("GLFWwindow *") long window, int index) {
+        return null;
+    }
+
+    public static long glfwGetProcAddress(@NativeType("char const *") ByteBuffer procname) {
+        throw new UnsupportedOperationException("Unimplemented!");
+    }
+
+    public static long glfwGetProcAddress(@NativeType("char const *") CharSequence procname) {
+        throw new UnsupportedOperationException("Unimplemented!");
+    }
+
     public static long glfwGetJoystickUserPointer(int jid) {
         return 0;
     }

@@ -3,6 +3,7 @@ package com.movtery.zalithlauncher.recorder;
 import android.media.MediaCodec;
 import android.media.MediaCodecInfo;
 import android.media.MediaFormat;
+import android.os.SystemClock;
 import android.util.Log;
 import android.view.Surface;
 
@@ -18,6 +19,8 @@ public final class VideoEncoder {
 
     private static final String TAG = "RecorderVideoEncoder";
     private static final int TIMEOUT_US = 10_000;
+    /** Upper bound for the final end-of-stream drain; it must never hang teardown. */
+    private static final long EOS_TIMEOUT_MS = 2_500;
 
     private final Mp4Muxer mMuxer;
     private final MediaCodec mEncoder;
@@ -93,6 +96,7 @@ public final class VideoEncoder {
             } catch (IllegalStateException ignored) {
             }
         }
+        final long deadline = SystemClock.uptimeMillis() + EOS_TIMEOUT_MS;
         while (true) {
             int status;
             try {
@@ -104,7 +108,11 @@ public final class VideoEncoder {
                 if (!endOfStream) {
                     return;
                 }
-                // Keep looping until EOS arrives.
+                // Keep looping until EOS arrives, but never block forever (a codec
+                // that never reports EOS would otherwise freeze the stop/teardown).
+                if (SystemClock.uptimeMillis() > deadline) {
+                    return;
+                }
             } else if (status == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                 if (mTrackIndex < 0) {
                     mTrackIndex = mMuxer.addTrack(mEncoder.getOutputFormat());

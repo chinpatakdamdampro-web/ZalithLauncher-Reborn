@@ -34,6 +34,7 @@ import androidx.fragment.app.FragmentActivity;
 import androidx.fragment.app.FragmentTransaction;
 
 import com.movtery.zalithlauncher.BuildConfig;
+import com.movtery.zalithlauncher.bridge.CursorShape;
 import com.movtery.zalithlauncher.InfoDistributor;
 import com.movtery.zalithlauncher.R;
 import com.movtery.zalithlauncher.context.ContextExecutor;
@@ -90,13 +91,37 @@ public final class ZHTools {
     }
 
     public static synchronized Drawable customMouse(Context context) {
-        File mouseFile = getCustomMouse();
-        if (mouseFile != null && mouseFile.exists()) {
-            return Drawable.createFromPath(mouseFile.getAbsolutePath());
+        return cursorDrawable(context, CursorShape.Arrow);
+    }
+
+    /**
+     * Returns the pointer image for a game cursor shape.
+     * The user's custom mouse image (if any) applies to the default arrow.
+     */
+    public static synchronized Drawable cursorDrawable(Context context, CursorShape shape) {
+        if (shape == null) shape = CursorShape.Arrow;
+        if (shape == CursorShape.Arrow) {
+            File mouseFile = getCustomMouse();
+            if (mouseFile != null && mouseFile.exists()) {
+                Drawable custom = Drawable.createFromPath(mouseFile.getAbsolutePath());
+                if (custom != null) return custom;
+            }
+        }
+        int resId;
+        switch (shape) {
+            case IBeam: resId = R.drawable.img_mouse_pointer_ibeam; break;
+            case Hand: resId = R.drawable.img_mouse_pointer_link; break;
+            case CrossHair: resId = R.drawable.img_mouse_pointer_crosshair; break;
+            case ResizeNS: resId = R.drawable.img_mouse_pointer_resize_ns; break;
+            case ResizeEW: resId = R.drawable.img_mouse_pointer_resize_ew; break;
+            case ResizeAll: resId = R.drawable.img_mouse_pointer_resize_move; break;
+            case NotAllowed: resId = R.drawable.img_mouse_pointer_not_allowed; break;
+            case Arrow:
+            default: resId = R.drawable.img_mouse_pointer_arrow; break;
         }
         return ResourcesCompat.getDrawable(
                 context.getResources(),
-                R.drawable.ic_mouse_pointer,
+                resId,
                 context.getTheme()
         );
     }
