@@ -615,11 +615,21 @@ public class MainActivity extends BaseActivity implements
 
     /** Start video-only recording from the Special Menu (no audio, no screen-capture prompt). */
     public void startRecorder() {
-        com.movtery.zalithlauncher.recorder.GameRecorder.getInstance().startRecording(this);
+        try {
+            com.movtery.zalithlauncher.recorder.GameRecorder.getInstance().startRecording(this);
+        } catch (Throwable t) {
+            android.util.Log.e("MainActivity", "startRecorder failed", t);
+            Toast.makeText(this, "Couldn't start recording on this device",
+                    Toast.LENGTH_SHORT).show();
+        }
     }
 
     public void stopRecorder() {
-        com.movtery.zalithlauncher.recorder.GameRecorder.getInstance().stopRecording();
+        try {
+            com.movtery.zalithlauncher.recorder.GameRecorder.getInstance().stopRecording();
+        } catch (Throwable t) {
+            android.util.Log.e("MainActivity", "stopRecorder failed", t);
+        }
     }
 
     @Override

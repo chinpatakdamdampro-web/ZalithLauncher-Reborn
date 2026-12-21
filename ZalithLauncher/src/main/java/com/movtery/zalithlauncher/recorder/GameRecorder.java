@@ -1,6 +1,10 @@
 package com.movtery.zalithlauncher.recorder;
 
+import android.media.MediaCodecInfo;
+import android.media.MediaCodecList;
+import android.media.MediaFormat;
 import android.os.SystemClock;
+import android.util.Range;
 import android.view.Display;
 import android.hardware.display.DisplayManager;
 import android.content.Context;
@@ -185,18 +189,29 @@ public final class GameRecorder {
             RecorderLog.log(appContext, "displaySurface set, game size " + gameWidth + "x" + gameHeight);
             RenderThread thread = new RenderThread(appContext, displaySurface,
                     gameWidth, gameHeight, new RecorderPrefs(context));
-            thread.start();
-            if (!thread.awaitInit()) {
-                // Hand-off failed (device wouldn't release/claim the display surface).
-                // The thread has already reverted native to the display and torn down.
-                Log.w(TAG, "Recorder failed to start; staying in normal (non-recording) mode");
-                RecorderLog.log(appContext, "RESULT: recording did NOT start (init/hand-off failed)");
-                thread.quit();
+            try {
+                thread.start();
+                if (!thread.awaitInit()) {
+                    // Hand-off failed (device wouldn't release/claim the display surface).
+                    // The thread has already reverted native to the display and torn down.
+                    Log.w(TAG, "Recorder failed to start; staying in normal (non-recording) mode");
+                    RecorderLog.log(appContext, "RESULT: recording did NOT start (init/hand-off failed)");
+                    thread.quit();
+                    mRenderThread = null;
+                    mRecording = false;
+                } else {
+                    mRenderThread = thread;
+                    mRecording = true;
+                }
+            } catch (Throwable t) {
+                Log.e(TAG, "Recorder failed to start", t);
+                RecorderLog.log(appContext, "RESULT: recording did NOT start (exception)", t);
                 mRenderThread = null;
                 mRecording = false;
-            } else {
-                mRenderThread = thread;
-                mRecording = true;
+                try {
+                    if (thread.isAlive()) thread.quit();
+                } catch (Throwable ignored) {
+                }
             }
         }
         notifyStateChanged();
@@ -336,6 +351,8 @@ public final class GameRecorder {
         private VideoEncoder videoEncoder;
         private int encWidth;
         private int encHeight;
+        private int encFps;
+        private String encMime = "";
         private long frameIntervalNanos = 0;
         private long lastRelayNanos = 0;
         private long recordStartNanos = 0;
@@ -419,8 +436,16 @@ public final class GameRecorder {
                 RecorderLog.log(appContext, "Recorder init FAILED; reverting to direct display", t);
                 initSuccess = false;
                 // Make sure native is rendering to the display again, then clean up.
-                safeSetupBridge(displaySurface);
-                releaseEverything();
+                // Never let cleanup crash the whole app process (uncaught thread
+                // exceptions kill the process on Android).
+                try {
+                    safeSetupBridge(displaySurface);
+                } catch (Throwable ignored) {
+                }
+                try {
+                    releaseEverything();
+                } catch (Throwable ignored) {
+                }
             } finally {
                 initLatch.countDown();
             }
@@ -434,7 +459,16 @@ public final class GameRecorder {
             Looper.loop();
 
             // Looper finished (quit() posted) -> tear down cleanly.
-            shutdownRecording();
+            try {
+                shutdownRecording();
+            } catch (Throwable t) {
+                Log.e(TAG, "Recorder shutdown failed", t);
+                RecorderLog.log(appContext, "Recorder shutdown FAILED", t);
+                try {
+                    releaseEverything();
+                } catch (Throwable ignored) {
+                }
+            }
         }
 
         boolean awaitInit() {
@@ -545,6 +579,8 @@ public final class GameRecorder {
             int bitrate = prefs.getBitrateKbps() * 1000;
             micVolume = prefs.getMicVolumePercent() / 100f; // Voice volume slider
             int fps = prefs.getFps();
+            encFps = fps;
+            encMime = prefs.getMimeType();
             frameIntervalNanos = 1_000_000_000L / Math.max(1, fps);
             lastRelayNanos = 0;
 
@@ -633,12 +669,12 @@ public final class GameRecorder {
                         : "auto: openal=" + openalMs + "ms + sys=" + sysMs + "ms") + ")");
             }
 
-            Log.i(TAG, "Recording -> " + out + " (" + targetW + "x" + targetH
-                    + " @" + fps + "fps, audio=" + audioOk
+            Log.i(TAG, "Recording -> " + out + " (" + encWidth + "x" + encHeight
+                    + " @" + encFps + "fps, audio=" + audioOk
                     + (audioOk ? " " + aSampleRate + "Hz/" + aChannels + "ch" : "") + ")");
             RecorderLog.log(appContext, "RESULT: recording started -> " + out.getName()
-                    + " (" + targetW + "x" + targetH + " @" + fps + "fps, codec="
-                    + prefs.getMimeType() + ", audio=" + audioOk + ")");
+                    + " (" + encWidth + "x" + encHeight + " @" + encFps + "fps, codec="
+                    + encMime + ", audio=" + audioOk + ")");
 
             toast(audioOk
                     ? "RecordZy: recording + audio (" + aSampleRate + "Hz x" + aChannels + ")"
@@ -830,12 +866,200 @@ public final class GameRecorder {
         private VideoEncoder createVideoEncoder(String mime, int w, int h, int bitrate, int fps)
                 throws Exception {
             try {
-                return new VideoEncoder(w, h, bitrate, fps, mime, muxer);
+                return buildEncoder(mime, w, h, bitrate, fps);
             } catch (Exception primary) {
                 Log.w(TAG, "Encoder " + mime + " failed, falling back to AVC", primary);
-                return new VideoEncoder(w, h, bitrate, fps,
-                        android.media.MediaFormat.MIMETYPE_VIDEO_AVC, muxer);
+                RecorderLog.log(appContext, "encoder " + mime + " failed at "
+                        + w + "x" + h + "@" + fps + "; trying AVC", primary);
+                try {
+                    return buildEncoder(MediaFormat.MIMETYPE_VIDEO_AVC, w, h, bitrate, fps);
+                } catch (Exception second) {
+                    // Last resort: a smaller, lower frame-rate AVC stream so
+                    // recording still starts instead of failing.
+                    int fh = Math.min(h, 480);
+                    int fw = Math.max(16, (int) Math.round((double) w / Math.max(1, h) * fh));
+                    int safeFps = Math.min(fps, 30);
+                    RecorderLog.log(appContext, "encoder fallback failed; trying "
+                            + fw + "x" + fh + "@" + safeFps + " AVC", second);
+                    return buildEncoder(MediaFormat.MIMETYPE_VIDEO_AVC, fw, fh,
+                            Math.min(bitrate, 8_000_000), safeFps);
+                }
             }
+        }
+
+        /**
+         * Create the hardware encoder with size / frame rate / bitrate clamped to
+         * what this device's encoder actually supports. New slider values (144p,
+         * 120 fps, ...) can be outside a device's encoder range; configuring the
+         * codec with those raw values made recording fail or crash on some phones.
+         */
+        private VideoEncoder buildEncoder(String mime, int w, int h, int bitrate, int fps)
+                throws Exception {
+            MediaCodecInfo info = findVideoEncoder(mime);
+            int[] size = fitSize(info, mime, w, h);
+            int fitFps = fitFrameRate(info, mime, size[0], size[1], fps);
+            int fitBitrate = fitBitrate(info, mime, bitrate);
+            VideoEncoder encoder = new VideoEncoder(size[0], size[1], fitBitrate, fitFps, mime, muxer);
+            encWidth = size[0];
+            encHeight = size[1];
+            encFps = fitFps;
+            encMime = mime;
+            frameIntervalNanos = 1_000_000_000L / Math.max(1, fitFps);
+            lastRelayNanos = 0;
+            if (size[0] != w || size[1] != h || fitFps != fps) {
+                RecorderLog.log(appContext, "encoder adjusted " + w + "x" + h + "@" + fps
+                        + " -> " + size[0] + "x" + size[1] + "@" + fitFps);
+            }
+            return encoder;
+        }
+
+        private MediaCodecInfo findVideoEncoder(String mime) {
+            try {
+                MediaCodecList list = new MediaCodecList(MediaCodecList.REGULAR_CODECS);
+                for (MediaCodecInfo info : list.getCodecInfos()) {
+                    if (info == null || !info.isEncoder()) continue;
+                    for (String type : info.getSupportedTypes()) {
+                        if (type != null && type.equalsIgnoreCase(mime)) {
+                            try {
+                                if (info.getCapabilitiesForType(mime).getVideoCapabilities() != null) {
+                                    return info;
+                                }
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+            return null;
+        }
+
+        private int alignTo(int value, int alignment) {
+            int a = Math.max(2, alignment);
+            int aligned = ((value + a - 1) / a) * a;
+            return Math.max(a, aligned);
+        }
+
+        private int alignDown(int value, int alignment) {
+            int a = Math.max(2, alignment);
+            return Math.max(a, (value / a) * a);
+        }
+
+        private int[] fitSize(MediaCodecInfo info, String mime, int width, int height) {
+            final int[] standardHeights = {144, 240, 360, 480, 540, 720, 1080};
+            int w = Math.max(16, width);
+            int h = Math.max(16, height);
+            try {
+                if (info == null) return new int[]{w, h};
+                MediaCodecInfo.VideoCapabilities cap =
+                        info.getCapabilitiesForType(mime).getVideoCapabilities();
+                if (cap == null) return new int[]{w, h};
+                Range<Integer> wr = cap.getSupportedWidths();
+                Range<Integer> hr = cap.getSupportedHeights();
+                int wa = Math.max(2, cap.getWidthAlignment());
+                int ha = Math.max(2, cap.getHeightAlignment());
+                double aspect = (double) w / Math.max(1, h);
+
+                // 1) Requested size, aligned to the encoder's requirements.
+                int aw = alignTo(w, wa);
+                int ah = alignTo(h, ha);
+                if (inRange(aw, wr) && inRange(ah, hr) && cap.isSizeSupported(aw, ah)) {
+                    return new int[]{aw, ah};
+                }
+
+                // 2) Try standard recording heights, keeping the game's aspect ratio.
+                //    Pick the supported size closest to what the user asked for.
+                int bestW = 0, bestH = 0;
+                int bestDist = Integer.MAX_VALUE;
+                for (int hh : standardHeights) {
+                    int th = alignTo(hh, ha);
+                    int tw = alignTo((int) Math.round(aspect * th), wa);
+                    if (!inRange(tw, wr) || !inRange(th, hr)) continue;
+                    if (!cap.isSizeSupported(tw, th)) continue;
+                    int dist = Math.abs(th - h);
+                    if (dist < bestDist) {
+                        bestDist = dist;
+                        bestW = tw;
+                        bestH = th;
+                    }
+                }
+                if (bestW > 0) {
+                    return new int[]{bestW, bestH};
+                }
+
+                // 3) Clamp into the encoder's supported range as a last try.
+                int ch = alignTo(clampInt(h, hr.getLower(), hr.getUpper()), ha);
+                if (ch > hr.getUpper()) ch = Math.max(ha, alignDown(hr.getUpper(), ha));
+                int cw = alignTo(clampInt((int) Math.round(aspect * ch), wr.getLower(), wr.getUpper()), wa);
+                if (cw > wr.getUpper()) cw = Math.max(wa, alignDown(wr.getUpper(), wa));
+                return new int[]{cw, ch};
+            } catch (Throwable ignored) {
+                return new int[]{w, h};
+            }
+        }
+
+        private int fitFrameRate(MediaCodecInfo info, String mime, int width, int height, int fps) {
+            int f = Math.max(1, fps);
+            try {
+                if (info == null) return f;
+                MediaCodecInfo.VideoCapabilities cap =
+                        info.getCapabilitiesForType(mime).getVideoCapabilities();
+                if (cap == null) return f;
+                double lo = 1.0, hi = Double.MAX_VALUE;
+                boolean haveRange = false;
+                try {
+                    Range<Double> range = cap.getSupportedFrameRatesFor(width, height);
+                    if (range != null) {
+                        lo = range.getLower();
+                        hi = range.getUpper();
+                        haveRange = true;
+                    }
+                } catch (Throwable ignored) {
+                }
+                if (!haveRange) {
+                    try {
+                        Range<Integer> range = cap.getSupportedFrameRates();
+                        if (range != null) {
+                            lo = range.getLower();
+                            hi = range.getUpper();
+                            haveRange = true;
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
+                if (haveRange) {
+                    double v = f;
+                    if (v < lo) v = lo;
+                    if (v > hi) v = hi;
+                    f = Math.max(1, (int) Math.round(v));
+                }
+            } catch (Throwable ignored) {
+            }
+            return f;
+        }
+
+        private int fitBitrate(MediaCodecInfo info, String mime, int bitrate) {
+            int b = Math.max(100_000, bitrate);
+            try {
+                if (info == null) return b;
+                MediaCodecInfo.VideoCapabilities cap =
+                        info.getCapabilitiesForType(mime).getVideoCapabilities();
+                if (cap == null) return b;
+                Range<Integer> range = cap.getBitrateRange();
+                if (range != null) {
+                    b = clampInt(b, range.getLower(), range.getUpper());
+                }
+            } catch (Throwable ignored) {
+            }
+            return b;
+        }
+
+        private boolean inRange(int value, Range<Integer> range) {
+            return value >= range.getLower() && value <= range.getUpper();
+        }
+
+        private int clampInt(int value, int lo, int hi) {
+            return Math.max(lo, Math.min(value, hi));
         }
 
         // -- relay buffer setup -------------------------------------------
