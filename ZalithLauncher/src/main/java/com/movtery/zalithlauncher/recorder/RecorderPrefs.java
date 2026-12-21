@@ -9,8 +9,7 @@ import android.media.MediaFormat;
  * self-contained so it doesn't touch the launcher's settings framework.
  *
  * <p>Defaults (per spec): 720p / 60 FPS / 8 Mbps / hardware HEVC. Configurable
- * up to 1080p and 30-90 FPS. An opt-in "performance mode" caps to 720p/30 for
- * very weak devices.</p>
+ * from 144p to 1080p and 15-120 FPS.</p>
  */
 public final class RecorderPrefs {
 
@@ -24,7 +23,11 @@ public final class RecorderPrefs {
     private static final String KEY_RECORD_AUDIO = "record_audio";
     private static final String KEY_RECORD_GAME_AUDIO = "record_game_audio";
     private static final String KEY_VOICECHAT_BUTTON = "voicechat_button"; // push-to-talk button
-    private static final String KEY_PERFORMANCE_MODE = "performance_mode";
+
+    public static final int MIN_HEIGHT = 144;
+    public static final int MAX_HEIGHT = 1080;
+    public static final int MIN_FPS = 15;
+    public static final int MAX_FPS = 120;
 
     private final SharedPreferences prefs;
 
@@ -42,46 +45,24 @@ public final class RecorderPrefs {
         prefs.edit().putBoolean(KEY_ENABLED, v).apply();
     }
 
-    /**
-     * Performance mode is an OPT-IN safety cap (720p / 30 fps) for very weak
-     * devices. It defaults OFF so the user's chosen quality/FPS actually apply -
-     * a previous default-ON value silently pinned recordings to 30 fps even when
-     * the slider was set higher.
-     */
-    public boolean isPerformanceMode() {
-        return prefs.getBoolean(KEY_PERFORMANCE_MODE, false);
-    }
-
-    public void setPerformanceMode(boolean v) {
-        prefs.edit().putBoolean(KEY_PERFORMANCE_MODE, v).apply();
-    }
-
-    /** Target output height. Default 720p; configurable up to 1080p. Performance
-     *  mode (opt-in) caps it at 720p. */
+    /** Target output height. Default 720p; configurable 144p-1080p. */
     public int getHeight() {
         int h = prefs.getInt(KEY_HEIGHT, 720);
-        if (isPerformanceMode()) {
-            h = Math.min(h, 720);
-        }
-        return Math.max(240, Math.min(h, 1080));
+        return Math.max(MIN_HEIGHT, Math.min(h, MAX_HEIGHT));
     }
 
     public void setHeight(int v) {
-        prefs.edit().putInt(KEY_HEIGHT, v).apply();
+        prefs.edit().putInt(KEY_HEIGHT, Math.max(MIN_HEIGHT, Math.min(v, MAX_HEIGHT))).apply();
     }
 
-    /** Target FPS. Default 60; configurable 30-90. Performance mode (opt-in)
-     *  caps it at 30. */
+    /** Target FPS. Default 60; configurable 15-120. */
     public int getFps() {
         int fps = prefs.getInt(KEY_FPS, 60);
-        if (isPerformanceMode()) {
-            fps = Math.min(fps, 30);
-        }
-        return Math.max(30, Math.min(fps, 90));
+        return Math.max(MIN_FPS, Math.min(fps, MAX_FPS));
     }
 
     public void setFps(int v) {
-        prefs.edit().putInt(KEY_FPS, v).apply();
+        prefs.edit().putInt(KEY_FPS, Math.max(MIN_FPS, Math.min(v, MAX_FPS))).apply();
     }
 
     public int getBitrateKbps() {

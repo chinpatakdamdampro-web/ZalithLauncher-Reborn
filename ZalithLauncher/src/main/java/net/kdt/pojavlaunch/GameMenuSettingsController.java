@@ -116,8 +116,11 @@ public class GameMenuSettingsController implements
         binding.recorderQualityValue.setText(heightLabel(progressToHeight(binding.recorderQuality.getProgress())));
         binding.recorderQuality.setOnSeekBarChangeListener(this);
 
-        binding.recorderFps.setProgress(Math.max(0, Math.min(60, p.getFps() - 30)));
-        binding.recorderFpsValue.setText((30 + binding.recorderFps.getProgress()) + " fps");
+        binding.recorderFps.setProgress(Math.max(0, Math.min(
+                RecorderPrefs.MAX_FPS - RecorderPrefs.MIN_FPS,
+                p.getFps() - RecorderPrefs.MIN_FPS)));
+        binding.recorderFpsValue.setText(
+                (RecorderPrefs.MIN_FPS + binding.recorderFps.getProgress()) + " fps");
         binding.recorderFps.setOnSeekBarChangeListener(this);
 
         int mbps = Math.max(1, p.getBitrateKbps() / 1000);
@@ -172,18 +175,20 @@ public class GameMenuSettingsController implements
         updateRecorderToggleText();
     }
 
+    private static final int[] RECORDER_HEIGHTS = {144, 240, 360, 480, 540, 720, 1080};
+
     private static int heightToProgress(int height) {
-        if (height <= 480) return 0;
-        if (height <= 720) return 1;
-        return 2;
+        int best = 0;
+        for (int i = 0; i < RECORDER_HEIGHTS.length; i++) {
+            if (RECORDER_HEIGHTS[i] <= height) {
+                best = i;
+            }
+        }
+        return best;
     }
 
     private static int progressToHeight(int progress) {
-        switch (progress) {
-            case 0: return 480;
-            case 2: return 1080;
-            default: return 720;
-        }
+        return RECORDER_HEIGHTS[Math.max(0, Math.min(RECORDER_HEIGHTS.length - 1, progress))];
     }
 
     private static String heightLabel(int height) {
@@ -450,7 +455,7 @@ public class GameMenuSettingsController implements
             }
             binding.recorderQualityValue.setText(heightLabel(height));
         } else if (seekBar == binding.recorderFps) {
-            int fps = 30 + progress;
+            int fps = RecorderPrefs.MIN_FPS + progress;
             if (saveValue) {
                 new RecorderPrefs(activity).setFps(fps);
             }
