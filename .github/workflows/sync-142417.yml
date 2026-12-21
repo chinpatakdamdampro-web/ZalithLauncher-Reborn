@@ -58,3 +58,5 @@ jobs:
           else
             gh release create "$TAG" ZalithReborn-Debug-recorder-mc262-rendererfix-cursors-arm64.apk /tmp/in/fix-bundle.zip --target "$(git rev-parse HEAD)" --title "Zalith Reborn 1.4.3.03 test build 142417" --notes "Test build of Zalith Launcher Reborn (debug, arm64-v8a, versionCode 142417). Includes: recorder stop-freeze fix, Minecraft 26.2+ GLFW crash fix, renderer restriction removed, Zalith Launcher 2 mouse cursor textures. The APK installs over the same debug package and keeps your data. fix-bundle.zip contains all changed source files."
           fi
+
+# trigger: run sync workflow for 142417
