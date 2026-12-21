@@ -1,0 +1,68 @@
+name: Sync 142417 fixes and release
+
+on:
+  push:
+    paths:
+      - ".github/workflows/sync-142417.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - name: Download and apply fix bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          BASE="https://zalith-reborn-fixed-apk-3c6cjr-preview.freebuff.site"
+          mkdir -p /tmp/in
+          curl -fsSL --retry 5 --retry-delay 5 -o /tmp/in/fix-bundle.zip "$BASE/fix-bundle-142417.zip"
+          echo "1fb0141156f6aa480382c9ff46f0c4cd01ac5ac2441f6020c4e8657d8a97dac3  /tmp/in/fix-bundle.zip" | sha256sum -c -
+          rm -rf /tmp/in/x && mkdir -p /tmp/in/x
+          unzip -q /tmp/in/fix-bundle.zip -d /tmp/in/x
+          (cd /tmp/in/x/files && sha256sum -c ../SHA256SUMS >/dev/null)
+          cp -a /tmp/in/x/files/. .
+      - name: Commit and push
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "no changes to commit"
+          else
+            git commit -m "fix: recorder stop freeze, MC 26.2 GLFW, renderer freedom, ZL2 cursor textures [skip ci]"
+            git push origin HEAD:main
+          fi
+      - name: Publish GitHub release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          BASE="https://zalith-reborn-fixed-apk-3c6cjr-preview.freebuff.site"
+          TAG="v1.4.3.03-142417"
+          curl -fsSL --retry 5 --retry-delay 5 -o /tmp/in/APK "$BASE/ZalithReborn-Debug-recorder-mc262-rendererfix-arm64.apk"
+          echo "d3c6ba9077d1743579a12c3c6654a0e2521a7f0b0f110613700b153f21f8c82a  /tmp/in/APK" | sha256sum -c -
+          mv /tmp/in/APK "ZalithReborn-Debug-recorder-mc262-rendererfix-cursors-arm64.apk"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" ZalithReborn-Debug-recorder-mc262-rendererfix-cursors-arm64.apk /tmp/in/fix-bundle.zip --clobber
+          else
+            gh release create "$TAG" ZalithReborn-Debug-recorder-mc262-rendererfix-cursors-arm64.apk /tmp/in/fix-bundle.zip --target "$(git rev-parse HEAD)" --title "Zalith Reborn 1.4.3.03 test build 142417" --notes "Test build of Zalith Launcher Reborn (debug, arm64-v8a, versionCode 142417).
+
+Includes:
+- Built-in recorder stop-freeze fix
+- Minecraft 26.2+ GLFW crash fix
+- Renderer restriction removed
+- Zalith Launcher 2 mouse cursor textures
+
+The APK installs over the same debug package and keeps your data. The fix-bundle.zip contains all changed source files."
+          fi
