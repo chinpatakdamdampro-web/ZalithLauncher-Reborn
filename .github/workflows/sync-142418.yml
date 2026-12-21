@@ -1,0 +1,60 @@
+name: Sync 142418 slider fixes and release
+
+on:
+  push:
+    paths:
+      - ".github/workflows/sync-142418.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - name: Download and apply fix bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          BASE="https://zalith-reborn-fixed-apk-3c6cjr-preview.freebuff.site"
+          mkdir -p /tmp/in
+          curl -fsSL --retry 5 --retry-delay 5 -o /tmp/in/fix-bundle.zip "$BASE/fix-bundle-142418.zip"
+          echo "43dd7a9c4be2c6f0a7323ff82c81e7fbd9e736175df77a05a5c083f8fd9d277f  /tmp/in/fix-bundle.zip" | sha256sum -c -
+          rm -rf /tmp/in/x && mkdir -p /tmp/in/x
+          unzip -q /tmp/in/fix-bundle.zip -d /tmp/in/x
+          (cd /tmp/in/x && sha256sum -c SHA256SUMS >/dev/null)
+          cp -a /tmp/in/x/files/. .
+      - name: Commit and push
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "no changes to commit"
+          else
+            git commit -m "fix: recorder sliders 144p-1080p and 15-120 fps, remove 30fps cap [skip ci]"
+            git push origin HEAD:main
+          fi
+      - name: Publish GitHub release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          BASE="https://zalith-reborn-fixed-apk-3c6cjr-preview.freebuff.site"
+          TAG="v1.4.3.03-142418"
+          curl -fsSL --retry 5 --retry-delay 5 -o /tmp/in/APK "$BASE/ZalithReborn-Debug-142418-arm64.apk"
+          echo "e5ba5e22222c61fcd325287de858043f696188cbdbeb8b5955bb0480ed92d53a  /tmp/in/APK" | sha256sum -c -
+          mv /tmp/in/APK ZalithReborn-Debug-142418-arm64.apk
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" ZalithReborn-Debug-142418-arm64.apk /tmp/in/fix-bundle.zip --clobber
+          else
+            gh release create "$TAG" ZalithReborn-Debug-142418-arm64.apk /tmp/in/fix-bundle.zip --target "$(git rev-parse HEAD)" --title "Zalith Reborn 1.4.3.03 test build 142418" --notes "Test build 142418 (debug, arm64-v8a). New: recorder quality slider 144p, 240p, 360p, 480p, 540p, 720p, 1080p; frame rate slider 15-120 fps; old 30 fps cap removed. Also includes recorder stop-freeze fix, Minecraft 26.2+ GLFW crash fix, renderer restriction removed, ZL2 mouse cursor textures. Installs over the same debug package and keeps your data. fix-bundle.zip has all changed source files."
+          fi
