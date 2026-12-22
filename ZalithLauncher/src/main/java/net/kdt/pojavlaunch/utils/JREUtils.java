@@ -422,7 +422,62 @@ public final class JREUtils {
         }
     }
 
+    /**
+     * Make sure every installed LWJGL component's natives folder holds our
+     * tap-enabled libopenal.so (the same one bundled in the APK). Older
+     * Minecraft versions (e.g. 1.12.2) load a different component copy than
+     * modern versions; an in-place app update does not re-extract components
+     * whose version marker did not change, so that copy could still be the
+     * stock build without the RecordZy tap.
+     */
+    private static void ensureComponentOpenal() {
+        try {
+            File src = new File(DIR_NATIVE_LIB, "libopenal.so");
+            if (!src.isFile()) return;
+            byte[] srcBytes = readFileBytes(src);
+            if (srcBytes == null) return;
+            File[] roots = { PathManager.DIR_FILE, new File(PathManager.DIR_GAME_HOME) };
+            for (File root : roots) {
+                if (root == null) continue;
+                File[] comps = root.listFiles();
+                if (comps == null) continue;
+                for (File comp : comps) {
+                    File natives = new File(comp, "natives");
+                    File[] abis = natives.listFiles();
+                    if (abis == null) continue;
+                    for (File abiDir : abis) {
+                        File dst = new File(abiDir, "libopenal.so");
+                        if (!dst.isFile()) continue;
+                        byte[] dstBytes = readFileBytes(dst);
+                        if (dstBytes != null && java.util.Arrays.equals(srcBytes, dstBytes)) continue;
+                        try (java.io.FileOutputStream out = new java.io.FileOutputStream(dst)) {
+                            out.write(srcBytes);
+                            Logging.i("RecordZy", "Updated component OpenAL: " + dst.getAbsolutePath());
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static byte[] readFileBytes(File f) {
+        try (java.io.FileInputStream in = new java.io.FileInputStream(f)) {
+            java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[16384];
+            int r;
+            while ((r = in.read(buf)) != -1) {
+                bos.write(buf, 0, r);
+            }
+            return bos.toByteArray();
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
     private static void initGraphicAndSoundEngine(boolean withRenderer) {
+        ensureComponentOpenal();
         dlopen(DIR_NATIVE_LIB + "/libopenal.so");
 
         if (!withRenderer) {
