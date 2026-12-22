@@ -1,0 +1,60 @@
+name: Sync 142420 recorder audio fix and release
+
+on:
+  push:
+    paths:
+      - ".github/workflows/sync-142420.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - name: Download and apply fix bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          BASE="https://zalith-reborn-fixed-apk-3c6cjr-preview.freebuff.site"
+          mkdir -p /tmp/in
+          curl -fsSL --retry 5 --retry-delay 5 -o /tmp/in/fix-bundle.zip "$BASE/fix-bundle-142420.zip"
+          echo "0a26fdc1da1217dc1f65a4062c31fbf8edf8706c737214ebf85565cdbb7c589e  /tmp/in/fix-bundle.zip" | sha256sum -c -
+          rm -rf /tmp/in/x && mkdir -p /tmp/in/x
+          unzip -q /tmp/in/fix-bundle.zip -d /tmp/in/x
+          (cd /tmp/in/x && sha256sum -c SHA256SUMS >/dev/null)
+          cp -a /tmp/in/x/files/. .
+      - name: Commit and push
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "no changes to commit"
+          else
+            git commit -m "fix: recorder audio capture on older Minecraft versions (1.12.2) [skip ci]"
+            git push origin HEAD:main
+          fi
+      - name: Publish GitHub release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          BASE="https://zalith-reborn-fixed-apk-3c6cjr-preview.freebuff.site"
+          TAG="v1.4.3.03-142420"
+          curl -fsSL --retry 5 --retry-delay 5 -o /tmp/in/APK "$BASE/ZalithReborn-Debug-142420-arm64.apk"
+          echo "6eb798e614683d691fc3dcfc15b68790979d745e689e08565e26662d581e19ed  /tmp/in/APK" | sha256sum -c -
+          mv /tmp/in/APK ZalithReborn-Debug-142420-arm64.apk
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" ZalithReborn-Debug-142420-arm64.apk /tmp/in/fix-bundle.zip --clobber
+          else
+            gh release create "$TAG" ZalithReborn-Debug-142420-arm64.apk /tmp/in/fix-bundle.zip --target "$(git rev-parse HEAD)" --title "Zalith Reborn 1.4.3.03 test build 142420" --notes "Test build 142420 (debug, arm64-v8a). Fixed: recordings on older Minecraft versions (for example 1.12.2) had no game sound. The recorder now attaches to every loaded game OpenAL copy and uses the one that is really playing, and the launcher refreshes the old LWJGL component audio library on update. Includes all earlier fixes. Installs over the same debug package and keeps your data. fix-bundle.zip has all changed source files."
+          fi
