@@ -58,3 +58,5 @@ jobs:
           else
             gh release create "$TAG" ZalithReborn-Debug-142421-arm64.apk /tmp/in/fix-bundle.zip --target "$(git rev-parse HEAD)" --title "Zalith Reborn 1.4.3.03 test build 142421" --notes "Test build 142421 (debug, arm64-v8a). New: recorder sound source choice (Game + mic, Game only, Mic only) in the game menu, and a floating Stop button that shows only while recording. Drag the button to move it; tap it to stop. Drag and tap do not mix. Includes all earlier fixes. Installs over the same debug package and keeps your data. fix-bundle.zip has all changed source files."
           fi
+
+# trigger
