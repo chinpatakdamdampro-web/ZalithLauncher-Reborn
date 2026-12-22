@@ -1,0 +1,41 @@
+name: Release 142421
+
+on:
+  push:
+    paths:
+      - ".github/workflows/release-142421.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - name: Download bundle and APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          BASE="https://zalith-reborn-fixed-apk-3c6cjr-preview.freebuff.site"
+          mkdir -p /tmp/in
+          curl -fsSL --retry 5 --retry-delay 5 -o /tmp/in/fix-bundle.zip "$BASE/fix-bundle-142421.zip"
+          echo "985c5726bae7d8369268a8939d81f9e433b4b55fca223ed7595ad8e55b51c164  /tmp/in/fix-bundle.zip" | sha256sum -c -
+          curl -fsSL --retry 5 --retry-delay 5 -o ZalithReborn-Debug-142421-arm64.apk "$BASE/ZalithReborn-Debug-142421-arm64.apk"
+          echo "acd086ab60b758fd43b148356de1b63ce676beffa3323667e7f157fb2210b21b  ZalithReborn-Debug-142421-arm64.apk" | sha256sum -c -
+      - name: Publish GitHub release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="v1.4.3.03-142421"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" ZalithReborn-Debug-142421-arm64.apk /tmp/in/fix-bundle.zip --clobber
+          else
+            gh release create "$TAG" ZalithReborn-Debug-142421-arm64.apk /tmp/in/fix-bundle.zip --target "$(git rev-parse HEAD)" --title "Zalith Reborn 1.4.3.03 test build 142421" --notes "Test build 142421 (debug, arm64-v8a). New: recorder sound source choice (Game + mic, Game only, Mic only) in the game menu, and a floating Stop button that shows only while recording. Drag the button to move it; tap it to stop. Drag and tap do not mix. Includes all earlier fixes. Installs over the same debug package and keeps your data. fix-bundle.zip has all changed source files."
+          fi
