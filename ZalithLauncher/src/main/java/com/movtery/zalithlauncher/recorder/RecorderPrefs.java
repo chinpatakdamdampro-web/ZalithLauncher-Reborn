@@ -126,6 +126,23 @@ public final class RecorderPrefs {
         prefs.edit().putBoolean(KEY_RECORD_GAME_AUDIO, v).apply();
     }
 
+    /** Sound source for recordings: game audio with mic (push-to-talk), game audio only, or mic only. */
+    public static final int AUDIO_BOTH = 0;
+    public static final int AUDIO_GAME_ONLY = 1;
+    public static final int AUDIO_MIC_ONLY = 2;
+
+    private static final String KEY_AUDIO_SOURCE = "audio_source";
+
+    public int getAudioSource() {
+        int v = prefs.getInt(KEY_AUDIO_SOURCE, AUDIO_BOTH);
+        return (v >= AUDIO_BOTH && v <= AUDIO_MIC_ONLY) ? v : AUDIO_BOTH;
+    }
+
+    public void setAudioSource(int v) {
+        prefs.edit().putInt(KEY_AUDIO_SOURCE,
+                Math.max(AUDIO_BOTH, Math.min(AUDIO_MIC_ONLY, v))).apply();
+    }
+
     /** Whether to show the Voicechat push-to-talk button. */
     public boolean isVoicechatButton() {
         return prefs.getBoolean(KEY_VOICECHAT_BUTTON, true);

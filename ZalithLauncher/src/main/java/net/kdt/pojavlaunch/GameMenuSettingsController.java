@@ -138,10 +138,26 @@ public class GameMenuSettingsController implements
         binding.recorderVoiceVolumeValue.setText(voiceVol + "%");
         binding.recorderVoiceVolume.setOnSeekBarChangeListener(this);
 
+        binding.recorderAudioBoth.setOnClickListener(this);
+        binding.recorderAudioGame.setOnClickListener(this);
+        binding.recorderAudioMic.setOnClickListener(this);
+        updateAudioSourceButtons(p.getAudioSource());
+
         // The game surface becomes ready AFTER this menu is created, so the button
         // must refresh itself whenever availability / recording state changes.
         GameRecorder.getInstance().setStateListener(this::updateRecorderToggleText);
         updateRecorderToggleText();
+    }
+
+    private void updateAudioSourceButtons(int source) {
+        binding.recorderAudioBoth.setSelected(source == RecorderPrefs.AUDIO_BOTH);
+        binding.recorderAudioGame.setSelected(source == RecorderPrefs.AUDIO_GAME_ONLY);
+        binding.recorderAudioMic.setSelected(source == RecorderPrefs.AUDIO_MIC_ONLY);
+    }
+
+    private void selectAudioSource(int source) {
+        new RecorderPrefs(activity).setAudioSource(source);
+        updateAudioSourceButtons(source);
     }
 
     private void updateRecorderToggleText() {
@@ -388,6 +404,17 @@ public class GameMenuSettingsController implements
             MenuUtils.adjustSeekbar(binding.hotbarHeight, 1);
         } else if (view == binding.recorderToggle) {
             onRecorderToggleClicked();
+        } else if (view == binding.recorderAudioBoth) {
+            selectAudioSource(RecorderPrefs.AUDIO_BOTH);
+        } else if (view == binding.recorderAudioGame) {
+            selectAudioSource(RecorderPrefs.AUDIO_GAME_ONLY);
+        } else if (view == binding.recorderAudioMic) {
+            selectAudioSource(RecorderPrefs.AUDIO_MIC_ONLY);
+            if (ContextCompat.checkSelfPermission(activity, Manifest.permission.RECORD_AUDIO)
+                    != PackageManager.PERMISSION_GRANTED) {
+                ActivityCompat.requestPermissions(activity,
+                        new String[]{Manifest.permission.RECORD_AUDIO}, REQ_RECORD_AUDIO);
+            }
         }
     }
 

@@ -197,6 +197,57 @@
                 android:layout_height="wrap_content"
                 android:max="400"/>
 
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/_8sdp"
+                android:text="Sound source"
+                android:textColor="@color/black_or_white"
+                tools:ignore="HardcodedText"/>
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/_4sdp"
+                android:orientation="horizontal">
+                <com.movtery.zalithlauncher.ui.view.AnimTextView
+                    android:id="@+id/recorder_audio_both"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:background="@drawable/background_item"
+                    android:text="Game + mic"
+                    android:textColor="@color/black_or_white"
+                    android:gravity="center_horizontal"
+                    android:paddingVertical="@dimen/_8sdp"
+                    app:ripple_for_text="true"
+                    tools:ignore="HardcodedText"/>
+                <com.movtery.zalithlauncher.ui.view.AnimTextView
+                    android:id="@+id/recorder_audio_game"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:layout_marginHorizontal="@dimen/_4sdp"
+                    android:background="@drawable/background_item"
+                    android:text="Game only"
+                    android:textColor="@color/black_or_white"
+                    android:gravity="center_horizontal"
+                    android:paddingVertical="@dimen/_8sdp"
+                    app:ripple_for_text="true"
+                    tools:ignore="HardcodedText"/>
+                <com.movtery.zalithlauncher.ui.view.AnimTextView
+                    android:id="@+id/recorder_audio_mic"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:background="@drawable/background_item"
+                    android:text="Mic only"
+                    android:textColor="@color/black_or_white"
+                    android:gravity="center_horizontal"
+                    android:paddingVertical="@dimen/_8sdp"
+                    app:ripple_for_text="true"
+                    tools:ignore="HardcodedText"/>
+            </LinearLayout>
+
             <View
                 android:layout_width="match_parent"
                 android:layout_height="@dimen/_1sdp"

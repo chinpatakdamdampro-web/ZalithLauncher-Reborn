@@ -117,6 +117,7 @@ public class MainActivity extends BaseActivity implements
     private ViewGameMenuBinding gameMenuBinding;
     private ViewControlMenuBinding controlSettingsBinding;
     private GameMenuSettingsController gameMenuSettingsController;
+    private com.movtery.zalithlauncher.recorder.RecorderOverlayButton recorderOverlay;
 
     private boolean isInEditor;
     private boolean isKeyboardVisible;
@@ -247,6 +248,7 @@ public class MainActivity extends BaseActivity implements
         setContentView(binding.getRoot());
 
         gameMenuWrapper = new GameMenuViewWrapper(this, v -> onClickedMenu(), true);
+        recorderOverlay = new com.movtery.zalithlauncher.recorder.RecorderOverlayButton(this, binding.contentFrame);
         touchCharInput = binding.mainTouchCharInput;
         keyboardDialog = new KeyboardDialog(this).setShowSpecialButtons(false);
         gyroControl = new GyroControl(this);
@@ -562,6 +564,10 @@ public class MainActivity extends BaseActivity implements
         LaunchGame.resetLaunchState();
 
         try {
+            if (recorderOverlay != null) {
+                recorderOverlay.release();
+                recorderOverlay = null;
+            }
             com.movtery.zalithlauncher.recorder.GameRecorder.getInstance().detach();
         } catch (Throwable ignored) {
         }

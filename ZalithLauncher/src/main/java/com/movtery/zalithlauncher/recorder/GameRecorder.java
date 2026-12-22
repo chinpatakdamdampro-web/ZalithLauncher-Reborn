@@ -98,6 +98,10 @@ public final class GameRecorder {
     private Thread mStoppingThread;
     private volatile boolean mRecording = false;
     private volatile Runnable mStateListener;
+    /** Extra listeners (for example the floating stop button) that must not be
+     *  replaced when the game menu sets its own listener. */
+    private final java.util.concurrent.CopyOnWriteArrayList<Runnable> mExtraListeners =
+            new java.util.concurrent.CopyOnWriteArrayList<>();
 
     private GameRecorder() {
     }
@@ -122,10 +126,26 @@ public final class GameRecorder {
         }
     }
 
+    public void addStateListener(Runnable listener) {
+        if (listener != null && !mExtraListeners.contains(listener)) {
+            mExtraListeners.add(listener);
+        }
+    }
+
+    public void removeStateListener(Runnable listener) {
+        if (listener != null) {
+            mExtraListeners.remove(listener);
+        }
+    }
+
     private void notifyStateChanged() {
         final Runnable listener = mStateListener;
+        Handler main = new Handler(Looper.getMainLooper());
         if (listener != null) {
-            new Handler(Looper.getMainLooper()).post(listener);
+            main.post(listener);
+        }
+        for (Runnable extra : mExtraListeners) {
+            main.post(extra);
         }
     }
 
@@ -244,6 +264,7 @@ public final class GameRecorder {
         displaySurface = null;
         appContext = null;
         mStateListener = null;
+        mExtraListeners.clear();
     }
 
     private void toast(final String msg) {
@@ -588,31 +609,49 @@ public final class GameRecorder {
             // track (the muxer can't start until every expected track is added).
             // Always attempt it (no stale-pref gate); falls back to video-only
             // if the tap can't capture.
+            final int audioSource = prefs.getAudioSource();
+            final boolean micOnly = audioSource == RecorderPrefs.AUDIO_MIC_ONLY;
+            final boolean micWithGame = audioSource == RecorderPrefs.AUDIO_BOTH;
             boolean audioOk = false;
             int aSampleRate = 0;
             int aChannels = 0;
-            if (OpenALAudioTap.start()) {
-                long deadline = System.currentTimeMillis() + 2000;
-                while (System.currentTimeMillis() < deadline) {
-                    aSampleRate = OpenALAudioTap.getSampleRate();
-                    if (aSampleRate > 0) break;
-                    try {
-                        Thread.sleep(20);
-                    } catch (InterruptedException e) {
-                        Thread.currentThread().interrupt();
-                        break;
-                    }
-                }
-                aChannels = OpenALAudioTap.getChannels();
-                if (aSampleRate > 0) {
-                    if (aChannels <= 0) aChannels = 2;
+            if (micOnly) {
+                // Mic-only: skip the game tap entirely and feed the microphone
+                // straight into the audio track at 48 kHz mono.
+                aSampleRate = 48000;
+                aChannels = 1;
+                MicCapture mc = new MicCapture(appContext, aSampleRate);
+                if (mc.start()) {
+                    mc.setActive(true);
+                    micCapture = mc;
                     audioOk = true;
-                } else {
-                    OpenALAudioTap.stop();
-                    Log.w(TAG, "Audio tap produced no PCM; recording video only");
+                }
+                RecorderLog.log(appContext, "audio source: mic only, ok=" + audioOk);
+            } else {
+                if (OpenALAudioTap.start()) {
+                    long deadline = System.currentTimeMillis() + 2000;
+                    while (System.currentTimeMillis() < deadline) {
+                        aSampleRate = OpenALAudioTap.getSampleRate();
+                        if (aSampleRate > 0) break;
+                        try {
+                            Thread.sleep(20);
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                            break;
+                        }
+                    }
+                    aChannels = OpenALAudioTap.getChannels();
+                    if (aSampleRate > 0) {
+                        if (aChannels <= 0) aChannels = 2;
+                        audioOk = true;
+                    } else {
+                        OpenALAudioTap.stop();
+                        Log.w(TAG, "Audio tap produced no PCM; recording video only");
+                    }
                 }
             }
             RecorderLog.log(appContext, "audio tap: ok=" + audioOk
+                    + ", source=" + (micOnly ? "mic_only" : (micWithGame ? "game+mic" : "game_only"))
                     + ", status=\"" + OpenALAudioTap.getStatusMessage() + "\""
                     + ", sampleRate=" + aSampleRate + ", channels=" + aChannels
                     + ", devices=" + OpenALAudioTap.getDeviceCount()
@@ -663,7 +702,11 @@ public final class GameRecorder {
                 audioEncoder = new AudioEncoder(aSampleRate, aChannels, 128_000, muxer,
                         delayMs * 1000L);
                 audioEncoder.startDraining();
-                startAudioPump(aChannels, aSampleRate);
+                if (micOnly) {
+                    startMicOnlyPump(aSampleRate);
+                } else {
+                    startAudioPump(aChannels, aSampleRate, micWithGame);
+                }
                 RecorderLog.log(appContext, "audio delay: " + delayMs + "ms ("
                         + (manualMs > 0 ? "manual"
                         : "auto: openal=" + openalMs + "ms + sys=" + sysMs + "ms") + ")");
@@ -690,7 +733,8 @@ public final class GameRecorder {
             }
         }
 
-        private void startAudioPump(final int channels, final int sampleRate) {
+        private void startAudioPump(final int channels, final int sampleRate,
+                                    final boolean micEnabled) {
             audioRunning = true;
             final int ch = Math.max(1, channels);
             final int outRate = sampleRate;
@@ -717,7 +761,7 @@ public final class GameRecorder {
                     // the mic is never touched (no privacy indicator) unless a
                     // voicechat button is actually used. It stays open for the rest
                     // of the session, discarding audio while not held.
-                    if (sMicHeld && micCapture == null && !micInitFailed) {
+                    if (micEnabled && sMicHeld && micCapture == null && !micInitFailed) {
                         MicCapture mc = new MicCapture(appContext, outRate);
                         if (mc.start()) {
                             micCapture = mc;
@@ -726,7 +770,7 @@ public final class GameRecorder {
                         }
                     }
                     if (micCapture != null) {
-                        micCapture.setActive(sMicHeld);
+                        micCapture.setActive(micEnabled && sMicHeld);
                     }
 
                     int n = OpenALAudioTap.read(audioReadBuf, audioReadBuf.length);
@@ -778,7 +822,9 @@ public final class GameRecorder {
                         if ((produced + 1) * ch > outBuf.length) break; // flush this batch
                     }
                     if (produced > 0) {
-                        mixMic(outBuf, produced, ch);
+                        if (micEnabled) {
+                            mixMic(outBuf, produced, ch);
+                        }
                         audioEncoder.feed(outBuf, produced * ch);
                         producedAny = true;
                     }
@@ -807,6 +853,52 @@ public final class GameRecorder {
                             break;
                         }
                     }
+                }
+            }, "RecordZy-AudioPump");
+            audioPump.start();
+        }
+
+        /**
+         * Mic-only audio pump: feeds the microphone into the audio track at real
+         * time (48 kHz mono). Any shortfall is padded with silence so the track
+         * stays in sync with the video.
+         */
+        private void startMicOnlyPump(final int sampleRate) {
+            audioRunning = true;
+            final int rate = Math.max(8000, sampleRate);
+            audioPump = new Thread(() -> {
+                final long startNs = System.nanoTime();
+                long outFrames = 0;
+                short[] tmp = new short[2048];
+                short[] out = new short[2048];
+                while (audioRunning) {
+                    double elapsed = (System.nanoTime() - startNs) / 1_000_000_000.0;
+                    long desired = (long) (elapsed * rate);
+                    int need = (int) (desired - outFrames);
+                    if (need <= 0) {
+                        try {
+                            Thread.sleep(2);
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                            break;
+                        }
+                        continue;
+                    }
+                    if (need > tmp.length) need = tmp.length;
+                    MicCapture mic = micCapture;
+                    int got = (mic != null) ? mic.read(tmp, need) : 0;
+                    if (got < 0) got = 0;
+                    for (int i = 0; i < got; i++) {
+                        int v = (int) (tmp[i] * micVolume);
+                        if (v > 32767) v = 32767;
+                        else if (v < -32768) v = -32768;
+                        out[i] = (short) v;
+                    }
+                    for (int i = got; i < need; i++) {
+                        out[i] = 0;
+                    }
+                    audioEncoder.feed(out, need);
+                    outFrames += need;
                 }
             }, "RecordZy-AudioPump");
             audioPump.start();
